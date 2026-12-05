@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pi-hole and AdGuard Home usually answer at http://<ip> on the home network, so plain HTTP is allowed. -->
+<!-- Pi-hole and AdGuard Home usually answer at http://<ip> on the home network, so plain HTTP is allowed.
+     This is deliberately app-wide: this file is static, but the blocker's address is chosen by the user on
+     the TV and may be any LAN IP or hostname, which a <domain-config> cannot express (only exact domains,
+     and includeSubdomains for their subdomains, are supported). Every connection this add-on opens goes to
+     that one configured address and to nothing else; if a destination is ever added here, do not let it
+     rely on this opt-in, because base-config permits cleartext to every host. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>
