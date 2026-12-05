@@ -140,6 +140,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String sourcePanelAction;
     private String sourcePanelExtra;
     private boolean coocaaSources;
+    /** Opens the Inputs menu once the Coocaa provider list has been read off the main thread (showInputs). */
+    private final Runnable inputsAfterCoocaa = () -> {
+        if (!isDestroyed()) showInputs();
+    };
 
     private AppAdapter adapter;
     private RecyclerView grid;
@@ -1407,15 +1411,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
         ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalFocusChangeListener(glassFocusListener);
         RemoteKeys.release(this);
         cancelHoldOk();
         if (gameDay != null) gameDay.shutdown();
+        // The Coocaa read outlives this Home (its cache is shared and the provider is another process):
+        // drop what is waiting for it, so a finished read is not posted into a destroyed activity.
+        CoocaaSources.cancel();
         unregisterReceiver(packageReceiver);
         if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
         wallpaperPlayer.close();
+        // Leaving for good (recreate() keeps the window, onPause closed it earlier): the library's
+        // loaders and icons go with the opening, not with the process.
+        if (appLibrary != null) appLibrary.close();
         ConnectivityManager cm = getApplicationContext().getSystemService(ConnectivityManager.class);   // as registered
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
@@ -1423,6 +1432,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             cm.unregisterNetworkCallback(networkCallback);
             cm.unregisterNetworkCallback(vpnCallback);
         }
+        super.onDestroy();
     }
 
     /**
@@ -3248,8 +3258,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             btnInputs.setVisibility(View.GONE);
             return;
         }
-        boolean any = liveTvIntent() != null || !sourcePanelService.isEmpty()
-                || (coocaaSources && !CoocaaSources.list(this).isEmpty());
+        // Coocaa's provider is another process, so its list is read off the main thread (CoocaaSources):
+        // the pill is drawn from the cached list and comes back when the first read lands, rather than
+        // waiting for the provider on the main thread.
+        boolean any = liveTvIntent() != null || !sourcePanelService.isEmpty() || !coocaaList().isEmpty();
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (!any && tim != null) {
             for (TvInputInfo info : tim.getTvInputList()) {
@@ -3261,6 +3273,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         }
         btnInputs.setVisibility(any ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * The Coocaa provider's source list, already read: empty on a TV without one, and empty until the
+     * first read lands. Never queries the provider here, so the main thread is not held up by another
+     * process; a list that has gone stale is read again in the background (CoocaaSources).
+     */
+    private List<CoocaaSources.Source> coocaaList() {
+        if (!coocaaSources) return Collections.emptyList();
+        // The pill hides itself on an empty list, so it has to be redrawn when the first read lands.
+        CoocaaSources.load(this, handler, CoocaaSources.ready() ? null : this::updateInputsButton);
+        return CoocaaSources.cached();
     }
 
     /** boot_to_live_tv, or the Open on start app: the first time Home comes up after the TV starts, open that app
@@ -3436,9 +3460,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** Dropdown menu under the Inputs pill: HDMI ports (with connection state), AV and Live TV. */
     private void showInputs() {
+        // Coocaa's provider is another process, so its list is read off the main thread (CoocaaSources).
+        // The very first open waits for that one read, which the pill refresh has usually started before
+        // the key was pressed: the menu then shows the same rows without the main thread ever querying
+        // another process. A read that does not answer is dropped after a timeout, so the wait is bounded.
+        if (coocaaSources && !CoocaaSources.ready()) {
+            CoocaaSources.load(this, handler, inputsAfterCoocaa);
+            return;
+        }
         // A configured source panel and no Live TV row to offer next to it: the panel is the whole menu.
         // The BYINTEK U4 needs this, as its TvInputManager lists three HDMI ports and an AV input it doesn't have.
-        List<CoocaaSources.Source> coocaa = coocaaSources ? CoocaaSources.list(this) : Collections.emptyList();
+        List<CoocaaSources.Source> coocaa = coocaaSources ? CoocaaSources.cached() : Collections.emptyList();
         if (coocaa.isEmpty() && !sourcePanelService.isEmpty() && liveTvIntent() == null) {
             openSourcePanel();
             return;
@@ -3467,11 +3499,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         boolean tunerIsAnalog = false;
         if (tim != null) {
             List<TvInputInfo> inputs = new ArrayList<>(tim.getTvInputList());
+            // loadLabel is a binder call per input, and the comparator below runs O(n log n) times:
+            // resolve every label once here and share it, so opening the menu costs one call per input.
+            Map<String, CharSequence> labels = new HashMap<>();
+            for (TvInputInfo info : inputs) labels.put(info.getId(), info.loadLabel(this));
             // HDMI ports first in port order, then AV and the rest.
             Collections.sort(inputs, (a, b) -> {
                 boolean ha = a.getType() == TvInputInfo.TYPE_HDMI, hb = b.getType() == TvInputInfo.TYPE_HDMI;
                 if (ha != hb) return ha ? -1 : 1;
-                return String.valueOf(a.loadLabel(this)).compareToIgnoreCase(String.valueOf(b.loadLabel(this)));
+                return String.valueOf(labels.get(a.getId())).compareToIgnoreCase(String.valueOf(labels.get(b.getId())));
             });
             // An HDMI-CEC device (an Apple TV, a soundbar) gets an input of its own whose parent is the
             // port it sits on, so the port and the device would each get a row (Vestel MT7332: "HDMI 1"
@@ -3528,7 +3564,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 if (Integer.valueOf(-1).equals(mappedSource(info.getId()))) continue;
                 // A CEC device's row is added with its port, below.
                 if (info.getParentId() != null && inputIds.contains(info.getParentId())) continue;
-                CharSequence l = info.loadLabel(this);
+                CharSequence l = labels.get(info.getId());
                 String label = l == null ? info.getId() : l.toString();
                 boolean hdmi = info.getType() == TvInputInfo.TYPE_HDMI;
                 if (hdmi && !label.toUpperCase(Locale.ROOT).contains("HDMI")) label = "HDMI " + label;

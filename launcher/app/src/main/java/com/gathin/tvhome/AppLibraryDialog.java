@@ -12,6 +12,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -52,7 +53,16 @@ final class AppLibraryDialog {
      * The catalogue, the labels and the icons load here, off the UI thread: each label and icon opens the app's
      * resources, and on a TCL G09 that froze Home for 60-140 ms (2 to 4 janky frames) every time the library opened.
      */
-    private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
+    private static ExecutorService LOADER = Executors.newSingleThreadExecutor();
+
+    /** The shared loader, fresh again after a close() shut it down. close() runs on every dismissal,
+     *  so the executor cannot be final: the next opening needs one that accepts tasks. */
+    private static ExecutorService loader() {
+        if (LOADER == null || LOADER.isShutdown()) {
+            LOADER = Executors.newSingleThreadExecutor();
+        }
+        return LOADER;
+    }
     /** Labels kept between openings (LOADER thread only), until the app is updated. */
     private static final Map<String, Known> KNOWN = new HashMap<>();
 
@@ -189,6 +199,10 @@ final class AppLibraryDialog {
             closed = true;   // still loading: it never shows
             dismissed.run();
         }
+        // A launcher process runs for days: the loader is shared and nothing else ever shuts it down,
+        // so the opening that is gone takes its thread with it. The task in flight (if any) was
+        // filling a window that no longer exists; loader() gives the next opening a fresh executor.
+        LOADER.shutdownNow();
     }
 
     void show() {
@@ -223,9 +237,11 @@ final class AppLibraryDialog {
     private void load(boolean reveal) {
         dismissActions();
         int load = loads.start(reveal);
-        PackageManager pm = activity.getPackageManager();
+        // The load outlives the opening, and a Home recreated mid-load must not be retained by it: the
+        // application's PackageManager answers the same queries without holding the Activity.
+        PackageManager pm = activity.getApplicationContext().getPackageManager();
         String self = activity.getPackageName();
-        LOADER.execute(() -> {
+        loader().execute(() -> {
             Map<String, ResolveInfo> unique = new LinkedHashMap<>();
             Set<String> tv = new HashSet<>();
             // Prefer the TV entry when an app declares both categories.
@@ -316,8 +332,8 @@ final class AppLibraryDialog {
         Drawable cached = icons.get(pkg);
         icon.setImageDrawable(cached);
         if (cached != null || !iconsLoading.add(pkg)) return;
-        PackageManager pm = activity.getPackageManager();
-        LOADER.execute(() -> {
+        PackageManager pm = activity.getApplicationContext().getPackageManager();
+        loader().execute(() -> {
             Drawable loaded;
             try { loaded = app.loadIcon(pm); }
             catch (RuntimeException unavailable) { loaded = null; }
@@ -518,6 +534,22 @@ final class AppLibraryDialog {
         }
     }
 
+    /**
+     * Hands the package to the system's own uninstaller, which asks for confirmation and takes the user
+     * back here. The catalogue is not touched here: the activity's package receiver sees ACTION_PACKAGE_REMOVED
+     * and refresh() drops the app on its own (MainActivity.packageReceiver).
+     */
+    private void uninstall(ResolveInfo app) {
+        Intent delete = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.activityInfo.packageName));
+        delete.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(delete);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(activity, activity.getString(R.string.library_uninstall_failed, label(app)),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showActions(ResolveInfo app, View anchor) {
         dismissActions();
         selectedPackage = app.activityInfo.packageName;
@@ -539,6 +571,7 @@ final class AppLibraryDialog {
         boolean home = onHome.test(pkg);
         addAction(rows, home ? R.string.library_remove_shortcut : R.string.library_add_home,
                 () -> changeHome(app, !home));
+        addAction(rows, R.string.library_uninstall, () -> uninstall(app));
         Intent info = SystemSettings.appInfo(activity, pkg);
         if (info != null) addAction(rows, R.string.library_app_info, () -> {
             close();

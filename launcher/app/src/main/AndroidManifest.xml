@@ -18,6 +18,11 @@
          list (ServiceRepair). Granted with pm grant by build-and-install when a helper is enabled. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Lets the app library's hold menu hand a package to the system uninstaller
+         (Intent.ACTION_DELETE); without it the system refuses the request. Granted at install,
+         never requested at runtime. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
     <!-- YaOS (Yandex TV OS): HDMI, AV and the tuner all play in com.yandex.tv.live, whose activities require
          this permission (protection level normal, so it is granted at install). Ignored on other TVs. -->
     <uses-permission android:name="yandex.tv.permission.ACCESS_TV_SOURCE" />
@@ -240,9 +245,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- The system, not this app, binds an accessibility service, so it must be exported to be
+             bindable at all (same structure as .HomeKeyService above); BIND_ACCESSIBILITY_SERVICE
+             keeps every other app out. With exported="false" the service could be turned on in
+             Settings but the system never bound it and onServiceConnected never ran. -->
         <service
             android:name=".InputKeyService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

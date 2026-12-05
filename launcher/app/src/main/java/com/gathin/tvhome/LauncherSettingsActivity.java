@@ -281,8 +281,18 @@ public final class LauncherSettingsActivity extends Activity {
      */
     private void changed() {
         setResult(RESULT_OK);
-        choices.edit().putLong(Config.SETTINGS_REVISION_KEY,
-                choices.getLong(Config.SETTINGS_REVISION_KEY, 0) + 1).apply();
+        bumpRevision();
+    }
+
+    /**
+     * One read-and-add-in-a-single-write, on disk before it returns. Home rebuilds when it next resumes
+     * because the count moved, so a revision saved with apply() only (the background flush can lose the
+     * process on the way out, or land after Home has read the count again) leaves Home on the old layout.
+     * commit(), as the follow-theme reset above already does.
+     */
+    private void bumpRevision() {
+        long revision = choices.getLong(Config.SETTINGS_REVISION_KEY, 0) + 1;
+        choices.edit().putLong(Config.SETTINGS_REVISION_KEY, revision).commit();
     }
 
     private void setAdvanced(boolean enabled) {

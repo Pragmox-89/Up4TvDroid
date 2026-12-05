@@ -114,6 +114,8 @@
     <string name="library_add_home">Add to Home</string>
     <string name="library_remove_shortcut">Remove from Home</string>
     <string name="library_open">Open</string>
+    <string name="library_uninstall">Uninstall</string>
+    <string name="library_uninstall_failed">Couldn\'t uninstall %1$s</string>
     <string name="library_app_info">App info</string>
     <string name="library_save_failed">Could not save the shortcut</string>
     <string name="library_recent">New · Add to Home</string>

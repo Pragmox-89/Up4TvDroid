@@ -101,33 +101,53 @@ final class WallpaperPlayer {
     }
 
     /**
-     * The picture Home opens with is decoded right here, on the main thread, as the single wallpaper always was:
-     * Home's first frame already has it instead of drawing the plain colour and the picture popping in later.
-     * Only the later changes of a rotation decode in the background.
+     * The first picture Home opens with is decoded on the decoder thread and published here, as a rotation
+     * change already is (see update()): decoding a full-screen picture, its sRGB conversion and its copy into
+     * GPU memory cost over a second on this hardware, and done on the main thread they held up Home's first
+     * frame, so no button answered for that whole second. Home shows its plain colour until it arrives.
      */
     private void showFirst() {
         String previous = preferences.getString("image", "");
         List<File> playable = playable();
         File first = WallpaperRotation.find(playable, previous);
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
-        while (first != null) {
+        // The plain colour stays under the picture while it is decoded; show() drops it once the picture
+        // covers the whole root, exactly as a rotation's picture does.
+        root.setBackgroundColor(backgroundColor);
+        loadFirst(first, previous);
+    }
+
+    /**
+     * One attempt at the first picture: read off the main thread and published with root.post, the pattern
+     * update() already uses. A picture that will not decode is dropped and the next one is tried; one that
+     * arrives after Home was closed or stopped is only recycled, never published.
+     */
+    private void loadFirst(File first, String previous) {
+        if (first == null || closed) return;
+        loading = true;
+        decoder.execute(() -> {
             Bitmap bitmap = decode(first);
-            if (bitmap != null) {
+            root.post(() -> {
+                loading = false;
+                if (closed || !active) {
+                    if (bitmap != null) bitmap.recycle();
+                    return;
+                }
+                if (bitmap == null) {
+                    Log.w("TvHome.Wallpaper", "Skipping unreadable image: " + first.getName());
+                    files.remove(first);   // unreadable or over 4K: try another, or keep the plain colour
+                    loadFirst(WallpaperRotation.pick(playable(), previous, order, random), previous);
+                    return;
+                }
                 show(bitmap);
-                // The picture covers the whole screen: the root's plain colour under it is overdraw.
-                root.setBackground(null);
                 displayed = first.getName();
                 showCaption(false);
                 if (!displayed.equals(previous)) {
                     preferences.edit().putString("image", displayed)
                             .putLong("changed", System.currentTimeMillis()).apply();
                 }
-                return;
-            }
-            files.remove(first);   // unreadable or over 4K: try another, or keep the plain colour
-            playable = playable();
-            first = WallpaperRotation.pick(playable, previous, order, random);
-        }
+            });
+        });
     }
 
     void start() {
