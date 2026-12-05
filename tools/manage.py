@@ -98,6 +98,17 @@ LAUNCHER_ACTIVITY = "com.gathin.tvhome.MainActivity"
 CLAIM_QUERY = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
 LAUNCHER_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 
+# The read timeout this project waits for the TV with for one shell command: the same 120 s
+# tools/recovery.py, tools/privacy.py, tools/trace.py and tools/bench.py pass to adb_shell's
+# shell(), and the default tools/tv.py's connect() connects with. A hung ADB socket (the route to
+# the TV lost, the socket left in connect) must not outlive the command that asked the question.
+TV_READ_TIMEOUT_S = 120.0
+# The timeout for the scripts run() starts: builds and pushes rather than shell answers. The 300 s
+# is the longest the repo waits for the TV, the transport timeout tools/tv.py gives a push and a
+# pull, because a Gradle build or a theme push of many wallpapers legitimately takes minutes - and
+# the run that opened the connection must still not hang forever when the TV stops answering.
+RUN_TIMEOUT_S = 300.0
+
 
 # ---------------------------------------------------------------- reading the repo
 # The README tables are read back through tools/tables.py, the one Markdown-table reader in the
@@ -958,7 +969,18 @@ def tv(command, quiet=False):
                              "(find it under Settings → Network, or look for the TV in `arp -a`)\n")
         sys.stderr.write("Nothing was asked of the TV.\n")
         raise SystemExit(2)
-    r = subprocess.run([tv_python(), "-I", str(TOOLS / "tv.py"), command], capture_output=True, text=True)
+    try:
+        r = subprocess.run([tv_python(), "-I", str(TOOLS / "tv.py"), command],
+                           capture_output=True, text=True, timeout=TV_READ_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        # An ADB socket that stays in connect when the machine loses the route to the TV used to
+        # hang this run until it was cancelled with Ctrl-C, and a push cancelled half way left
+        # /data/local/tmp/addon.apk behind on the TV. The reader of a status has to tell "the TV
+        # did not answer" from "the TV refused the command": the first is the 2 of a run that never
+        # reached the TV, the answer tools/tv.py itself gives a port nothing listens on.
+        sys.stderr.write(f"the TV did not answer {command} within {TV_READ_TIMEOUT_S:g}s.\n"
+                         "Nothing was asked of it: check the connection (tools/tv.py --probe) and run it again.\n")
+        raise SystemExit(2)
     # An answer this run can do without: `cmd package query-activities` is missing on some Android 8 firmware, and
     # that is not a reason to stop a status that can still read the launcher's config.json.
     if quiet:
@@ -995,12 +1017,26 @@ def launcher_package():
 
 
 def installed_packages():
-    return {line.split(":", 1)[1].strip() for line in tv("pm list packages").splitlines() if line.startswith("package:")}
+    # Asked for user 0, the user every pm command these tools send acts on (`pm uninstall`, which
+    # is user 0 when no user is given). tools/recovery.py:376 spells out why: Android 14's pm
+    # answers a query without --user for every user on the TV and merges the answers, so on a set
+    # with a second user an add-on only that user installed was reported as installed here.
+    return {line.split(":", 1)[1].strip()
+            for line in tv("pm list packages --user 0").splitlines() if line.startswith("package:")}
 
 
 def run(cmd, cwd):
     print("$ " + " ".join(cmd), flush=True)
-    return subprocess.run(cmd, cwd=cwd).returncode
+    try:
+        return subprocess.run(cmd, cwd=cwd, timeout=RUN_TIMEOUT_S).returncode
+    except subprocess.TimeoutExpired:
+        # A child that hangs (tv.py stuck in connect, a shell script waiting on a TV that stopped
+        # answering) used to hang this run until Ctrl-C took it down with the file half pushed. The
+        # caller reports the code with a line of its own; 1 is the status it answers a failed run
+        # with, so the push that was cut short reads as failed and not as one that ran.
+        sys.stderr.write(f"{cmd[0]} did not finish within {RUN_TIMEOUT_S:g}s and was stopped: "
+                         "anything it had already pushed to the TV may be incomplete.\n")
+        return 1
 
 
 def theme_command(folder):

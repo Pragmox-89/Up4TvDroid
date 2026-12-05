@@ -78,6 +78,7 @@ class InstallArgumentsTest(unittest.TestCase):
                     self.assertEqual(err, "")
                     self.process.assert_called_once_with(
                         ["bash", str(ROOT / "addons" / "custom" / script)] + extra, cwd=ROOT,
+                        timeout=manage.RUN_TIMEOUT_S,
                     )
                     self.python.assert_not_called()
 
@@ -90,15 +91,15 @@ class InstallArgumentsTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("Success", out)
         self.assertEqual(self.process.call_args_list, [
-            mock.call([gradlew, "assembleRelease"], cwd=folder),
+            mock.call([gradlew, "assembleRelease"], cwd=folder, timeout=manage.RUN_TIMEOUT_S),
             mock.call(
                 ["fake-python", "-I", str(ROOT / "tools" / "tv.py"), "--push",
-                 str(apk), "/data/local/tmp/addon.apk"], cwd=ROOT,
+                 str(apk), "/data/local/tmp/addon.apk"], cwd=ROOT, timeout=manage.RUN_TIMEOUT_S,
             ),
             mock.call(
                 ["fake-python", "-I", str(ROOT / "tools" / "tv.py"),
                  "pm install -r /data/local/tmp/addon.apk; rm -f /data/local/tmp/addon.apk"],
-                capture_output=True, text=True,
+                capture_output=True, text=True, timeout=manage.TV_READ_TIMEOUT_S,
             ),
         ])
 

@@ -178,11 +178,16 @@ class TV:
 
     def close(self):
         if self.client is not None:
+            client, self.client = self.client, None
             try:
-                self.client.close()
-            except Exception:
-                pass
-            self.client = None
+                client.close()
+            except Exception as e:
+                # A close that failed is not a cleanup detail: the connection may still be held on
+                # the TV, and this is the same failure the last shell() retry was carrying. Written
+                # instead of swallowed, so a run whose reads failed says so instead of leaving an
+                # empty dump that a caller reads as data.
+                print(f"warning: closing the ADB connection to {self.serial} failed: {e}",
+                      file=sys.stderr)
 
     def shell_ok(self, command):
         return self.shell(command).strip() == ""

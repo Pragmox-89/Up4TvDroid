@@ -25,8 +25,13 @@ ACTION = "android.accessibilityservice.AccessibilityService"
 def shell(dev, command):
     # adb_shell's shell transport does not return the remote exit code. Require a
     # final marker, so a failed settings/start command cannot look like success.
+    # The 120 s read timeout is the repo's criterion for one command on the TV:
+    # tools/recovery.py, tools/privacy.py, tools/trace.py and tools/bench.py pass
+    # the same to adb_shell. 15 s left a cold set out: `dumpsys activity services`
+    # and the commands around the two-second off interval read a TV that is still
+    # settling, so the restart it asked for was reported as a failure.
     output = dev.shell(command + "; rc=$?; printf '\\n__CYT_THEME_RC__%s\\n' \"$rc\"",
-                       read_timeout_s=15)
+                       read_timeout_s=120.0)
     result = re.search(r"\n__CYT_THEME_RC__(\d+)\s*$", output)
     if not result or result[1] != "0":
         raise RuntimeError("TV command failed or returned an incomplete response")

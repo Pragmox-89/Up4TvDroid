@@ -39,7 +39,7 @@ class ThemeDispatchTest(unittest.TestCase):
         runner.assert_called_once_with(
             [r"C:\PowerShell\pwsh.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-File", str(manage.TOOLS / "theme.ps1"), "-Theme", str(ROOT / "themes" / "aurora")],
-            cwd=ROOT)
+            cwd=ROOT, timeout=manage.RUN_TIMEOUT_S)
 
     def test_the_policy_flag_reaches_the_command_that_loads_the_script(self):
         for programs in ({"pwsh": r"C:\PowerShell\pwsh.exe"}, {"powershell": r"C:\Windows\powershell.exe"}):
@@ -60,7 +60,8 @@ class ThemeDispatchTest(unittest.TestCase):
         code, runner, _, _ = self.install("linux", {})
         self.assertEqual(code, 0)
         runner.assert_called_once_with(
-            ["bash", str(manage.TOOLS / "theme.sh"), str(ROOT / "themes" / "aurora")], cwd=ROOT)
+            ["bash", str(manage.TOOLS / "theme.sh"), str(ROOT / "themes" / "aurora")],
+            cwd=ROOT, timeout=manage.RUN_TIMEOUT_S)
 
     def test_a_failed_installer_keeps_its_exit_status(self):
         code, _, _, _ = self.install("win32", {"pwsh": "pwsh"}, result=17)
@@ -123,7 +124,8 @@ class ThemeDispatchTest(unittest.TestCase):
                              {"dock_band": True, "columns": 6})
             runner.assert_called_once_with(
                 ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                 "-File", str(manage.TOOLS / "theme.ps1"), "-Theme", str(folder)], cwd=ROOT)
+                 "-File", str(manage.TOOLS / "theme.ps1"), "-Theme", str(folder)],
+                cwd=ROOT, timeout=manage.RUN_TIMEOUT_S)
             self.assertIn(str(config), err.getvalue())
             self.assertIn("locally", err.getvalue())
             self.assertIn("failed", err.getvalue())
