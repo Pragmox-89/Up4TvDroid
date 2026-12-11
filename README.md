@@ -1,3 +1,15 @@
+> ## Up4TvDroid — mi fork personal
+>
+> **Esto no es un producto comercial.** Es un capricho personal: adapté CleanYourTV para mejorar mi propia Android TV y me quedé con el logro. Nada más.
+>
+> - Proyecto original: [Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv) (MIT). Todo el crédito del proyecto base es suyo.
+> - Mis mejoras: rama [`fix/launcher-defects-uninstall-and-stalls`](https://github.com/Pragmox-89/Up4TvDroid/compare/main...fix/launcher-defects-uninstall-and-stalls) · detalle en [`UP4TVDROID.md`](./UP4TVDROID.md).
+> - 3 commits, 18 archivos, +749/−64: launcher, addons y herramientas.
+>
+> *English: a personal, non-commercial fork. Not a product. See [UP4TVDROID.md](./UP4TVDROID.md).*
+
+---
+
 <p align="center">
   <a href="https://cleanyour.tv"><img src="https://raw.githubusercontent.com/Gathin23/cleanyourtv/main/docs/banner.png" alt="CleanYourTV. Your TV, minus the ads. Strip the bloatware from any Android TV or Google TV over Wi-Fi and replace the ad-filled home screen with a clean launcher that looks like an Apple TV. No root, no cable, nothing uninstalled, and a one-line restore." width="800"></a>
 </p>
